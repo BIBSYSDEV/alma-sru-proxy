@@ -80,7 +80,7 @@ Parameters:
     Type: String
     Default: BIBSYSDEV
   PipelineApprovalAction:
-    Description: Do you want to add a manual approval action to the Release stage of this Pipeline?
+    Description: Do you want to add a manual approval stage (before the pipeline updates itself and deploys)?
     AllowedValues:
       - 'Yes'
       - 'No'
@@ -89,7 +89,7 @@ Parameters:
   PipelineApprovalEmail:
     Type: String
     Default: ''
-    Description: The target email address for pipeline approval messages. Required when PipelineApprovalAction is Yes
+    Description: (Optional) Email address that receives pipeline approval requests. Leave empty for no email.
     AllowedPattern: '(^$|^[_A-Za-z0-9-\+\.]+(\.[_A-Za-z0-9-]+)*@[A-Za-z0-9-]+(\.[A-Za-z0-9]+)*(\.[A-Za-z]{2,})$)'
     ConstraintDescription: Valid email address or empty
   AlertTopicArn:
@@ -398,6 +398,22 @@ Resources:
               OutputArtifacts:
                 - Name: BuildArtifacts
               RunOrder: 1
+        - !If
+          - IsPipelineApprovalActionCondition
+          - Name: Approval
+            Actions:
+              - Name: ApprovalForRelease
+                ActionTypeId:
+                  Category: Approval
+                  Owner: AWS
+                  Version: '1'
+                  Provider: Manual
+                Configuration:
+                  NotificationArn: !Ref PipelineApprovalTopic
+                  CustomData: !Sub 'Commit #{SourceVariables.CommitId} on ${GitBranch} is waiting for approval before deploying ${DeployStackName} in account ${AWS::AccountId}.'
+                  ExternalEntityLink: !Sub 'https://github.com/${GitHubOwner}/${GitRepo}/commit/#{SourceVariables.CommitId}'
+                RunOrder: 1
+          - !Ref AWS::NoValue
         - Name: UpdatePipeline
           Actions:
             - Name: DeployPipeline
@@ -445,20 +461,6 @@ Resources:
                 TemplatePath: 'BuildArtifacts::packaged.yml'
                 TemplateConfiguration: !Sub 'BuildArtifacts::${StackTemplateConfigurationPath}'
               RunOrder: 1
-            - !If
-              - IsPipelineApprovalActionCondition
-              - Name: ApprovalForRelease
-                ActionTypeId:
-                  Category: Approval
-                  Owner: AWS
-                  Version: '1'
-                  Provider: Manual
-                Configuration:
-                  NotificationArn: !Ref PipelineApprovalTopic
-                  CustomData: !Sub 'A new change set was created for the ${DeployStackName} stack in account ${AWS::AccountId}. Commit message: "#{SourceVariables.CommitMessage}". Do you want to deploy the changes?'
-                  ExternalEntityLink: 'https://aws.unit.no'
-                RunOrder: 2
-              - !Ref AWS::NoValue
             - Name: ExecuteChangeSet
               ActionTypeId:
                 Category: Deploy
@@ -470,7 +472,7 @@ Resources:
                 ChangeSetName: !Sub '${AWS::StackName}-Pipeline-changeset'
                 StackName: !Ref DeployStackName
                 OutputFileName: ChangeSetExecuteOutput.json
-              RunOrder: 3
+              RunOrder: 2
 
   PipelineFailedNotification:
     Type: 'AWS::Events::Rule'
